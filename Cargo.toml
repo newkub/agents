@@ -1,0 +1,47 @@
+[package]
+name = "cli-agents"
+description = "Wrikka cli-agents — standalone terminal tool (ratatui + clean arch)"
+edition = "2021"
+version = "0.1.0"
+authors = ["Wrikka Team"]
+license = "MIT"
+repository = "https://github.com/wrikka/cli-agents"
+homepage = "https://github.com/wrikka/cli-agents"
+rust-version = "1.70"
+readme = "README.md"
+keywords = ["cli-agents", "ratatui", "file-manager", "git", "terminal"]
+categories = ["command-line-utilities"]
+
+[lib]
+name = "cli-agents"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cli-agents"
+path = "src/main.rs"
+
+[dependencies]
+ratatui = "0.30.2"
+crossterm = "0.29.0"
+ratatui-ui = { path = "../packages/packages/rs-lib-ratatui-ui" }
+wrikka-git = { path = "../packages/packages/rs-lib-git" }
+wrikka-terminal-sdk = { package = "terminal-native", path = "../terminal-native" }
+thiserror = "2.0.18"
+chrono = { version = "0.4.45", features = ["serde"] }
+unicode-width = "0.2"
+trash = "5.3"
+open = "5.4"
+imagesize = "0.15"
+# fancy-regex only — avoids the oniguruma C dependency (regex-onig).
+syntect = { version = "5.2", default-features = false, features = [
+    "default-fancy",
+    "dump-load",
+    "dump-create",
+    "yaml-load",
+] }
+# default-features off: drops the `image` crate tree (moxcms/png/tiff) —
+# we only need text clipboard, which is core arboard.
+arboard = { version = "3.7", default-features = false }
+serde_json = "1.0.150"
+serde = { version = "1.0.229", features = ["derive"] }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
