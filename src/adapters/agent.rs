@@ -1,66 +1,64 @@
-//! Agent sessions — ZeroClaw-backed chat sessions for the Agents tab.
+//! Agent sessions — ZeroClaw-backed chat sessions for cli-agents.
 //!
-//! Sessions persist to the `.tui/tui.db` `agents` table as JSON blobs
-//! (legacy `.tui/agents.json` kept as fallback/import source).
-//! Each message runs `zeroclaw agent -a <alias> -m <msg>` (one-shot; the
-//! runtime keeps provider/session state itself). Custom command via
-//! `.tui.toml` `[agents] cmd = "... {alias} ... {msg} ..."`.
+//! Sessions persist to `<data-dir>/agents.db` `agents` table as JSON
+//! blobs (legacy `<data-dir>/agents.json` kept as fallback/import
+//! source). Each message runs `zeroclaw agent -a <alias> -m <msg>`
+//! (one-shot; the runtime keeps provider/session state itself) or the
+//! ZeroClaw ACP protocol (`zeroclaw acp`, streamed deltas) when
+//! available. Custom command via `cli-agents.toml` `[agents]
+//! cmd = "... {alias} ... {msg} ..."` (legacy `.tui.toml` still read).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use serde::{Deserialize, Serialize};
+pub use crate::domain::agents::{AgentSession, ChatMsg};
+pub use super::agent_run::AgentEvent;
 
 use super::agent_store::agent_rows;
 use super::sqlite::SqliteDb;
-/// One chat message in a session.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChatMsg {
-    /// `user` or `agent`.
-    pub role: String,
-    /// Message text.
-    pub text: String,
-    /// Unix-ish timestamp seconds.
-    pub at: u64,
-}
 
-/// One agent session.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AgentSession {
-    /// Display name / zeroclaw alias.
-    pub name: String,
-    /// Working dir for the agent.
-    pub dir: PathBuf,
-    /// Chat log.
-    pub log: Vec<ChatMsg>,
-}
-
-/// Sessions store + agent command runner.
-#[derive(Debug, Default)]
+/// Sessions store + agent command runner + optional ACP pool.
+#[derive(Default)]
 pub struct AgentManager {
     pub(crate) sessions: Vec<AgentSession>,
     pub(crate) sel: usize,
-    /// Command template — `{alias}`/`{msg}` placeholders.
+    /// Command template — `{alias}`/`{msg}`/`{model}` placeholders.
     cmd: String,
+    /// `{model}` substitution value (empty = none).
+    model: String,
+    /// State dir (`<data-dir>`) — sqlite db, agents.json, acp ids.
+    pub(crate) state_dir: PathBuf,
     store: PathBuf,
     db: Option<SqliteDb>,
-    /// Transient status line for the info pane.
+    /// Transient status line for the UI.
     pub status: String,
     /// A streaming agent reply is open (deltas not yet persisted).
     pub(crate) stream_open: bool,
+    /// A prompt is in flight (set by `send_async`, cleared on reply).
+    pub(crate) busy: bool,
+    /// ZeroClaw ACP client pool (lazy — spawned on first send).
+    pub(crate) acp: Option<Arc<Mutex<super::agent_run::AcpPool>>>,
+    /// ACP spawn/connect already failed — stay on one-shot fallback.
+    pub(crate) acp_dead: bool,
+    /// `agents.acp` setting — `false` forces the one-shot runner.
+    pub(crate) acp_enabled: bool,
 }
 
 impl AgentManager {
-    /// Load sessions from `<root>/.tui/tui.db` (legacy `agents.json`
+    /// Load sessions from `<state>/agents.db` (legacy `agents.json`
     /// imported when the table is empty; JSON fallback if sqlite fails).
+    /// `state` is the cli-agents data dir; `work` is the working dir used
+    /// for the default session, command-template lookup and templates.
     #[must_use]
-    pub fn load(root: &Path) -> Self {
-        let dir = crate::application::paths::tui_dir(root);
-        let store = dir.join("agents.json");
-        let db = SqliteDb::open(&dir);
+    pub fn load(state: &Path, work: &Path) -> Self {
+        let store = state.join("agents.json");
+        let db = SqliteDb::open(state);
         let mut mgr = Self {
             store,
             db,
-            cmd: crate::adapters::agent_cmd::agent_cmd(root),
+            state_dir: state.to_path_buf(),
+            cmd: crate::adapters::agent_cmd::agent_cmd(work),
+            acp_enabled: true,
             ..Self::default()
         };
         let rows = mgr
@@ -89,22 +87,42 @@ impl AgentManager {
         if mgr.sessions.is_empty() {
             mgr.sessions.push(AgentSession {
                 name: "default".into(),
-                dir: root.to_path_buf(),
+                dir: work.to_path_buf(),
                 log: vec![],
             });
         }
         mgr
     }
 
-    /// Current command template (`{alias}`/`{msg}`).
+    /// Current command template (`{alias}`/`{msg}`/`{model}`).
     #[must_use]
     pub fn cmd_template(&self) -> String {
         self.cmd.clone()
     }
 
-    /// Override the agent command template (`{alias}`/`{msg}`).
+    /// Command template with `{model}` substituted.
+    #[must_use]
+    pub fn cmd_resolved(&self) -> String {
+        if self.model.is_empty() {
+            self.cmd.clone()
+        } else {
+            self.cmd.replace("{model}", &self.model)
+        }
+    }
+
+    /// Override the agent command template.
     pub fn set_cmd(&mut self, cmd: &str) {
         self.cmd = cmd.to_string();
+    }
+
+    /// Set the `{model}` substitution (`""` clears it).
+    pub fn set_model(&mut self, model: &str) {
+        self.model = model.to_string();
+    }
+
+    /// Enable/disable the ZeroClaw ACP path (`agents.acp` setting).
+    pub fn set_acp_enabled(&mut self, on: bool) {
+        self.acp_enabled = on;
     }
 
     /// Number of sessions.
@@ -125,6 +143,13 @@ impl AgentManager {
         self.sel
     }
 
+    /// Select session `idx` (clamped).
+    pub fn select(&mut self, idx: usize) {
+        if !self.sessions.is_empty() {
+            self.sel = idx.min(self.sessions.len() - 1);
+        }
+    }
+
     /// All sessions.
     #[must_use]
     pub fn sessions(&self) -> &[AgentSession] {
@@ -135,6 +160,17 @@ impl AgentManager {
     #[must_use]
     pub fn active(&self) -> Option<&AgentSession> {
         self.sessions.get(self.sel)
+    }
+
+    /// Index of the most recently active session (last message `at`).
+    #[must_use]
+    pub fn most_recent(&self) -> usize {
+        self.sessions
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, s)| s.last_at())
+            .map(|(i, _)| i)
+            .unwrap_or(0)
     }
 
     /// Move selection.
@@ -175,6 +211,12 @@ impl AgentManager {
         self.save();
     }
 
+    /// Whether a prompt is currently streaming.
+    #[must_use]
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
     pub(crate) fn save(&self) {
         if let Some(db) = &self.db {
             let _ = db.agents_replace_all(&agent_rows(&self.sessions));
@@ -194,4 +236,78 @@ pub(crate) fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+impl crate::application::ports::AgentOps for AgentManager {
+    fn len(&self) -> usize {
+        AgentManager::len(self)
+    }
+    fn sessions(&self) -> &[AgentSession] {
+        AgentManager::sessions(self)
+    }
+    fn sel(&self) -> usize {
+        AgentManager::sel(self)
+    }
+    fn select(&mut self, idx: usize) {
+        AgentManager::select(self, idx)
+    }
+    fn move_sel(&mut self, delta: isize) {
+        AgentManager::move_sel(self, delta)
+    }
+    fn most_recent(&self) -> usize {
+        AgentManager::most_recent(self)
+    }
+    fn create(&mut self, name: &str, dir: &Path) {
+        AgentManager::create(self, name, dir)
+    }
+    fn rename_sel(&mut self, name: &str) {
+        AgentManager::rename_sel(self, name)
+    }
+    fn delete_sel(&mut self) {
+        AgentManager::delete_sel(self)
+    }
+    fn clear_log(&mut self) {
+        AgentManager::clear_log(self)
+    }
+    fn send_async(
+        &mut self,
+        msg: &str,
+    ) -> crate::shared::kernel::Result<
+        std::sync::mpsc::Receiver<AgentEvent>,
+    > {
+        AgentManager::send_async(self, msg)
+    }
+    fn cancel(&mut self) {
+        AgentManager::cancel(self)
+    }
+    fn finish_reply(&mut self, text: String) {
+        AgentManager::finish_reply(self, text)
+    }
+    fn push_delta(&mut self, delta: &str) {
+        AgentManager::push_delta(self, delta)
+    }
+    fn push_tool(&mut self, line: &str) {
+        AgentManager::push_tool(self, line)
+    }
+    fn busy(&self) -> bool {
+        AgentManager::busy(self)
+    }
+    fn status(&self) -> &str {
+        self.status.as_str()
+    }
+    fn set_status(&mut self, status: &str) {
+        self.status = status.to_string();
+    }
+    fn cmd_template(&self) -> String {
+        AgentManager::cmd_template(self)
+    }
+    fn set_cmd(&mut self, cmd: &str) {
+        AgentManager::set_cmd(self, cmd)
+    }
+    fn set_model(&mut self, model: &str) {
+        AgentManager::set_model(self, model)
+    }
+    fn set_acp_enabled(&mut self, on: bool) {
+        AgentManager::set_acp_enabled(self, on)
+    }
 }

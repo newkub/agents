@@ -1,228 +1,90 @@
 //! Port traits — the boundary between application logic and adapters.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::mpsc::Receiver;
 
-use crate::domain::git::GitReport;
-use crate::domain::models::FileEntry;
+use crate::domain::agents::AgentSession;
 use crate::shared::kernel::Result;
 
-/// Filesystem operations the explorer needs.
-pub trait FileSystem: Send + Sync {
-    /// List immediate children of `dir`, sorted by name.
-    fn list_dir(&self, dir: &Path) -> Result<Vec<FileEntry>>;
+/// Agent backend port — session store + prompt runner.
+pub trait AgentOps {
+    /// Number of sessions.
+    fn len(&self) -> usize;
 
-    /// Create an empty file `dir/name`.
-    fn create_file(&self, dir: &Path, name: &str) -> Result<()>;
+    /// All sessions.
+    fn sessions(&self) -> &[AgentSession];
 
-    /// Create a directory `dir/name`.
-    fn create_dir(&self, dir: &Path, name: &str) -> Result<()>;
+    /// Selected session index.
+    fn sel(&self) -> usize;
 
-    /// Rename/move `from` to `to` (same or different parent).
-    fn rename(&self, from: &Path, to: &Path) -> Result<()>;
+    /// Active session, if any.
+    fn active(&self) -> Option<&AgentSession> {
+        self.sessions().get(self.sel())
+    }
 
-    /// Copy `from` into directory `to_dir`, keeping the name.
-    fn copy_into(&self, from: &Path, to_dir: &Path) -> Result<()>;
+    /// Select session `idx` (clamped).
+    fn select(&mut self, idx: usize);
 
-    /// Move `from` into directory `to_dir`, keeping the name.
-    fn move_into(&self, from: &Path, to_dir: &Path) -> Result<()>;
+    /// Move selection by `delta` (wraps).
+    fn move_sel(&mut self, delta: isize);
 
-    /// Delete paths by moving them to the system trash.
-    fn delete(&self, paths: &[PathBuf]) -> Result<()>;
+    /// Index of the most recently active session.
+    fn most_recent(&self) -> usize;
 
-    /// Whether `path` exists on disk.
-    fn exists(&self, path: &Path) -> bool;
-}
+    /// Create a session with `name` in `dir`.
+    fn create(&mut self, name: &str, dir: &Path);
 
-/// What the preview pane can show for one entry.
-#[derive(Debug, Clone)]
-pub enum Preview {
-    /// A directory — child count + names for the icon-list preview.
-    Dir {
-        /// Number of immediate children.
-        entries: usize,
-        /// Child names (dirs first), capped by the adapter.
-        children: Vec<String>,
-    },
-    /// Plain text content, already truncated by the adapter.
-    Text {
-        /// Preview lines.
-        lines: Vec<String>,
-        /// `true` when more content exists beyond the preview.
-        truncated: bool,
-        /// Suggested language for markdown-style rendering.
-        is_markdown: bool,
-    },
-    /// An image — dimensions only (terminal rendering is out of scope).
-    Image {
-        /// Pixel width.
-        width: u32,
-        /// Pixel height.
-        height: u32,
-        /// File size in bytes.
-        bytes: u64,
-    },
-    /// Binary or unreadable content.
-    Binary {
-        /// File size in bytes.
-        bytes: u64,
-    },
-    /// Entry kind cannot be previewed.
-    Unsupported,
-}
+    /// Rename the selected session.
+    fn rename_sel(&mut self, name: &str);
 
-/// Produces preview content for an entry.
-pub trait Previewer: Send + Sync {
-    /// Build a preview for `entry`.
-    fn preview(&self, entry: &FileEntry) -> Result<Preview>;
-}
+    /// Delete the selected session.
+    fn delete_sel(&mut self);
 
-/// OS integration: open files, system clipboard.
-pub trait SystemOps: Send + Sync {
-    /// Open `path` with the platform default handler.
-    fn open_path(&self, path: &Path) -> Result<()>;
+    /// Clear the active session's chat log.
+    fn clear_log(&mut self);
 
-    /// Copy `text` to the system clipboard.
-    fn copy_text(&self, text: &str) -> Result<()>;
+    /// Send `msg` on a background thread; events arrive on the
+    /// returned receiver (`Delta`/`Tool`/`Done`/`Approval`).
+    fn send_async(&mut self, msg: &str) -> Result<Receiver<AgentEvent>>;
 
-    /// Content search under `cwd` via an external grep engine.
-    /// Returns up to `limit` hits with absolute paths.
-    fn content_search(
-        &self,
-        query: &str,
-        cwd: &Path,
-        limit: usize,
-    ) -> Result<Vec<crate::domain::models::SearchHit>>;
-}
+    /// Cancel the in-flight run.
+    fn cancel(&mut self);
 
-/// Git repository operations for the Git tab.
-pub trait GitOps: Send + Sync {
-    /// Absolute root of the repo containing `dir`, if any.
-    fn repo_root(&self, dir: &Path) -> Option<PathBuf>;
+    /// Append a finished reply and clear the busy flag.
+    fn finish_reply(&mut self, text: String);
 
-    /// Branch + status snapshot for the repo containing `dir`.
-    fn status(&self, dir: &Path) -> Result<GitReport>;
+    /// Append a streaming text delta.
+    fn push_delta(&mut self, delta: &str);
 
-    /// Stage (`staged = true`) or unstage `path` (repo-relative).
-    fn set_staged(&self, dir: &Path, path: &str, staged: bool) -> Result<()>;
+    /// Append a tool-call status line.
+    fn push_tool(&mut self, line: &str);
 
-    /// List tags (`git tag -l`).
-    fn tags(&self, dir: &Path) -> Result<Vec<String>>;
-    /// Create an annotated-lightweight tag at HEAD.
-    fn tag_create(&self, dir: &Path, name: &str) -> Result<()>;
+    /// Whether a prompt is currently streaming.
+    fn busy(&self) -> bool;
 
-    /// Rebase current branch onto `target` (`git rebase <target>`).
-    fn rebase(&self, dir: &Path, target: &str) -> Result<()>;
-
-    /// Cherry-pick a commit (`git cherry-pick <rev>`).
-    fn cherry_pick(&self, dir: &Path, rev: &str) -> Result<()>;
-
-    /// Revert a commit by its hash (`git revert --no-edit <rev>`).
-    fn revert(&self, dir: &Path, rev: &str) -> Result<()>;
-
-    /// Amend the last commit keeping its message.
-    fn commit_amend(&self, dir: &Path) -> Result<()>;
-
-    /// Stage every change (`git add -A`).
-    fn stage_all(&self, dir: &Path) -> Result<()>;
-
-    /// Commit staged changes with `message`.
-    fn commit(&self, dir: &Path, message: &str) -> Result<()>;
-
-    /// `git push` for the current branch.
-    /// Fetch all remotes (`git fetch --all --prune`).
-    fn fetch(&self, dir: &Path) -> Result<()>;
-
-    /// Pull fast-forward only (`git pull --ff-only`).
-    fn pull(&self, dir: &Path) -> Result<()>;
-
-    fn push(&self, dir: &Path) -> Result<()>;
-
-    /// Local branches as `(name, is_head)`.
-    fn branches(&self, dir: &Path) -> Result<Vec<(String, bool)>>;
-
-    /// Switch to branch `name`.
-    fn checkout(&self, dir: &Path, name: &str) -> Result<()>;
-
-    /// Create and switch to a new branch.
-    fn create_branch(&self, dir: &Path, name: &str) -> Result<()>;
-
-    /// Recent commits as display lines (`hash subject (age)`).
-    fn log(&self, dir: &Path, count: usize) -> Result<Vec<String>>;
-
-    /// `git diff` output — `path` scopes to one file, `None` = all.
-    fn diff(&self, dir: &Path, path: Option<&str>) -> Result<String>;
-
-    /// Top contributors for `path` (`count name` lines via shortlog).
-    fn contributors(&self, dir: &Path, path: &str, count: usize) -> Result<Vec<String>>;
-
-    /// Last commits touching `path` (`hash subject (age)` lines).
-    fn file_history(&self, dir: &Path, path: &str, count: usize) -> Result<Vec<String>>;
-
-    /// Per-line blame: `author │ content` for the first ~300 lines.
-    fn blame(&self, dir: &Path, path: &str) -> Result<Vec<String>>;
-
-    /// Discard worktree changes for `path` (`git restore`).
-    fn restore(&self, dir: &Path, path: &str) -> Result<()>;
-
-    /// Stash list entries.
-    fn stash_list(&self, dir: &Path) -> Result<Vec<String>>;
-
-    /// `git stash push -m msg`.
-    fn stash_push(&self, dir: &Path, msg: &str) -> Result<()>;
-
-    /// `git stash pop`.
-    fn stash_pop(&self, dir: &Path) -> Result<()>;
-
-    /// `git stash drop` latest stash.
-    fn stash_drop(&self, dir: &Path) -> Result<()>;
-}
-
-/// GitHub backend port (gh CLI).
-pub trait GithubOps {
-    /// (authed, status_line, repo_name).
-    fn probe(&mut self, dir: &Path);
-    /// `true` when `gh auth` is valid.
-    fn authed(&self) -> bool;
-    /// Status line for the info strip.
+    /// Transient status line.
     fn status(&self) -> &str;
-    /// `owner/name` when a repo was detected.
-    fn repo_name(&self) -> Option<String>;
-    /// Rows for sub-tab `tab` (0=prs,1=issues,2=notifs,3=actions,4=releases,5=commits).
-    fn rows(&self, tab: usize, dir: &Path) -> Vec<(u64, String, String, String)>;
-    /// Open PR/issue `number` of `kind` ("pr"/"issue") in browser.
-    fn open_web(&self, dir: &Path, kind: &str, number: u64) -> Result<()>;
+
+    /// Set the status line.
+    fn set_status(&mut self, status: &str);
+
+    /// Current command template.
+    fn cmd_template(&self) -> String;
+
+    /// Override the command template.
+    fn set_cmd(&mut self, cmd: &str);
+
+    /// Set the `{model}` substitution (`""` clears).
+    fn set_model(&mut self, model: &str);
+
+    /// Enable/disable the ACP protocol path.
+    fn set_acp_enabled(&mut self, on: bool);
 }
 
-/// Notes backend port.
-pub trait NotesOps {
-    /// `(name, path, size)` rows sorted by name.
-    fn list(&self) -> Vec<(String, PathBuf, u64)>;
-    /// Note content (lossy, capped).
-    fn read(&self, path: &Path) -> String;
-    /// Create `<name>.md`; returns path.
-    fn create(&self, name: &str) -> PathBuf;
-    /// Delete note file.
-    fn delete(&self, path: &Path) -> std::io::Result<()>;
-}
-
-/// Tool list row tuple.
-pub type ToolRow = (String, String, Vec<String>, String, String, String, String);
-
-/// Dev-tools backend port.
-pub trait ToolsOps {
-    /// `(name, desc, commands, version, source, update)` rows.
-    fn list(&self) -> Vec<ToolRow>;
-    /// Status line.
-    fn status(&self) -> &str;
-    /// Probe `--version` for row `idx`.
-    fn check_version(&mut self, idx: usize);
-    /// Run update for row `idx`.
-    fn update(&self, idx: usize) -> Result<String>;
-    /// Run row `idx` first command detached.
-    fn run(&self, idx: usize) -> Result<()>;
-    /// Rescan all sources.
-    fn rescan(&mut self, root: &Path);
-}
+/// Re-exported stream event (defined in `adapters::agent_run`).
+pub use crate::adapters::agent::AgentEvent;
+/// Re-exported permission prompt (defined in `adapters::acp`).
+pub use crate::adapters::acp::ApprovalPrompt;
 
 /// Settings backend port.
 pub trait SettingsOps {

@@ -8,9 +8,9 @@ use std::sync::Mutex;
 
 use crate::shared::kernel::{Error, Result};
 
-/// Events streamed from a background agent run to the UI.
+/// Events streamed from a background agent run to the UI/CLI.
 #[derive(Debug)]
-pub(crate) enum AgentEvent {
+pub enum AgentEvent {
     /// Incremental reply text (ACP `session/update` deltas).
     Delta(String),
     /// Permission request needing a user decision.

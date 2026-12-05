@@ -1,246 +1,325 @@
-//! Key dispatch for [`FilesTuiApp`] — normal-mode bindings live here;
-//! modal input lives in `input.rs`, pointer input in `mouse.rs`.
+//! Key handling for the agents TUI.
 
-use crossterm::event::KeyEvent;
-use ratatui_ui::toast::ToastLevel;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{FilesTuiApp, GitTab, Mode, View};
+use super::app::{AgentsApp, Mode};
 
-/// Which modal text operation `input` is feeding.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum TextOp {
-    /// Rename selected entry.
-    Rename,
-    /// Create entry (`true` = directory).
-    New(bool),
-    /// Git tab commit message.
-    GitCommit,
-    /// `R` batch rename pattern over marked files.
-    BatchRename,
-}
-
-impl FilesTuiApp {
-    /// Dispatch a key event based on the current mode.
-    pub(crate) fn handle_key(&mut self, key: KeyEvent) {
-        match self.mode.clone() {
+impl AgentsApp {
+    /// Top-level key dispatch — approvals first, then modal modes,
+    /// then normal chat input.
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        if !self.approvals.is_empty() {
+            self.approval_key(key);
+            return;
+        }
+        match self.mode {
+            Mode::NewSession => self.name_key(key, true),
+            Mode::RenameSession => self.name_key(key, false),
             Mode::Normal => self.normal_key(key),
-            Mode::Filter => self.filter_key(key),
-            Mode::Rename => self.rename_key(key),
-            Mode::BatchRename => self.text_key(key, TextOp::BatchRename),
-            Mode::New(is_dir) => self.new_key(key, is_dir),
-            Mode::ConfirmDelete => self.confirm_key(key),
-            Mode::GitCommit => self.text_key(key, TextOp::GitCommit),
-            Mode::AgentChat => self.agents_chat_key(key),
-            Mode::TaskNew => self.tasks_new_key(key),
-            Mode::NoteNew => self.notes_new_key(key),
-            Mode::Palette => self.palette_key(key),
-            Mode::Ask => self.ask_key(key),
-            Mode::PreviewEdit => self.edit_key(key),
-            Mode::NoteFilter => self.note_filter_key(key),
-            Mode::AgentRename => self.agent_rename_key(key),
-            Mode::TaskRename => self.task_rename_key(key),
-            Mode::TaskNote => self.task_note_key(key),
-            Mode::TaskDue => self.task_due_key(key),
-            Mode::ContentSearch => self.content_search_key(key),
-            Mode::FilePick => self.file_pick_key(key),
-            Mode::TaskPick => self.task_pick_key(key),
-            Mode::Usage => self.usage_key(key),
-            Mode::ToolPeek => self.tool_peek_key(key),
         }
     }
 
-    /// Ctrl held/released — drives the chord hint overlay.
-    pub(crate) fn ctrl_key(&mut self, key: KeyEvent) {
-        use crossterm::event::ModifierKeyCode;
-        use crossterm::event::{KeyCode, KeyEventKind};
-        if matches!(
-            key.code,
-            KeyCode::Modifier(ModifierKeyCode::LeftControl | ModifierKeyCode::RightControl)
-        ) {
-            self.ctrl_held = key.kind != KeyEventKind::Release;
-            if self.ctrl_held {
-                self.ctrl_held_at = Some(std::time::Instant::now());
+    /// Normal mode — the input box is always the chat draft.
+    fn normal_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Enter => self.send_input(),
+            KeyCode::Esc => {
+                if self.input.is_empty() {
+                    self.should_quit = true;
+                } else {
+                    self.input.clear();
+                    self.hist_sel = None;
+                }
             }
-        }
-    }
-
-    /// Surface a `Result` as a toast on error.
-    pub(crate) fn run_op(&mut self, result: crate::shared::kernel::Result<()>) {
-        if let Err(e) = result {
-            self.toast(e.to_string(), ToastLevel::Error);
-        }
-    }
-
-    /// Two-digit tab nav: first digit arms a sub-tab pick (800ms window),
-    /// second completes `top*10+sub` → e.g. `51` = GitHub › PRs.
-    pub(crate) fn digit_key(&mut self, c: char) {
-        let d = c.to_digit(10).unwrap_or(0) as u8;
-        if let Some((tens, at)) = self.pending_digit {
-            if at.elapsed() < std::time::Duration::from_millis(800) && d > 0 {
-                self.pending_digit = None;
-                self.goto_tab_sub(tens, d);
-                return;
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.should_quit = true;
             }
+            KeyCode::Tab => self.uc.move_sel(1),
+            KeyCode::BackTab => self.uc.move_sel(-1),
+            KeyCode::Up => self.hist_prev(),
+            KeyCode::Down => self.hist_next(),
+            KeyCode::PageUp => self.chat_up = self.chat_up.saturating_add(10),
+            KeyCode::PageDown => self.chat_up = self.chat_up.saturating_sub(10),
+            KeyCode::Home => self.chat_up = u16::MAX,
+            KeyCode::End => self.chat_up = 0,
+            KeyCode::Char('n') if self.input.is_empty() => {
+                self.mode = Mode::NewSession;
+                self.input.clear();
+            }
+            KeyCode::Char('r') if self.input.is_empty() => {
+                self.mode = Mode::RenameSession;
+                self.input.clear();
+            }
+            KeyCode::Char('x') if self.input.is_empty() => {
+                if self.agent_rx.is_some() {
+                    self.uc.cancel();
+                    self.agent_rx = None;
+                } else {
+                    self.status("nothing running");
+                }
+            }
+            KeyCode::Char('e') if self.input.is_empty() => self.export_active(),
+            KeyCode::Backspace => {
+                self.input.pop();
+                self.hist_sel = None;
+            }
+            KeyCode::Char(c)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.input.push(c);
+                self.hist_sel = None;
+            }
+            _ => {}
         }
-        self.pending_digit = Some((d, std::time::Instant::now()));
     }
 
-    /// `Ctrl+<digit>` — instant top-level tab switch.
-    pub(crate) fn ctrl_digit(&mut self, c: char) {
-        let d = c.to_digit(10).unwrap_or(0) as u8;
-        self.pending_digit = None;
-        self.goto_tab_sub(d, 0);
+    /// `NewSession`/`RenameSession` name input.
+    fn name_key(&mut self, key: KeyEvent, create: bool) {
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Enter => {
+                let name = self.input.trim().to_string();
+                self.input.clear();
+                self.mode = Mode::Normal;
+                if !name.is_empty() {
+                    if create {
+                        let dir = self.work_dir.clone();
+                        self.uc.create(&name, &dir);
+                        self.status(format!("session '{name}' created"));
+                    } else {
+                        self.uc.rename(&name);
+                        self.status(format!("renamed → {name}"));
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                self.input.pop();
+            }
+            KeyCode::Char(c) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.input.push(c);
+            }
+            _ => {}
+        }
     }
 
-    /// `Ctrl+<letter>` global chords — tab jumps + panel shortcuts.
-    /// Returns true when consumed (falls through when already on target
-    /// so the view's own Ctrl+key bindings still work).
-    pub(crate) fn chord(&mut self, c: char) -> bool {
-        if c == 'i' {
-            self.goto_tab_sub(3, 0);
-            self.agent_right = 0;
-            self.agent_focus = 2;
-            return true;
+    /// `↑` — recall the previous user message into the draft.
+    fn hist_prev(&mut self) {
+        let msgs = self.hist_msgs();
+        if msgs.is_empty() {
+            return;
         }
-        let Some(&(_, view, _)) = super::meta::CHORDS.iter().find(|(k, _, _)| *k == c) else {
-            return false;
+        let next = match self.hist_sel {
+            None => msgs.len() - 1,
+            Some(0) => return,
+            Some(i) => i - 1,
         };
-        if self.view == view {
-            return false;
+        self.hist_sel = Some(next);
+        self.input = msgs[next].clone();
+    }
+
+    /// `↓` — step forward; past the newest clears the draft.
+    fn hist_next(&mut self) {
+        let Some(i) = self.hist_sel else {
+            return;
+        };
+        let msgs = self.hist_msgs();
+        if i + 1 >= msgs.len() {
+            self.hist_sel = None;
+            self.input.clear();
+        } else {
+            self.hist_sel = Some(i + 1);
+            self.input = msgs[i + 1].clone();
         }
-        if let Some(top) = super::meta::TABS
+    }
+
+    /// User messages of the active session, oldest → newest.
+    fn hist_msgs(&self) -> Vec<String> {
+        self.uc
+            .active()
+            .map(|s| {
+                s.log
+                    .iter()
+                    .filter(|m| m.role == "user")
+                    .map(|m| m.text.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Answer the front approval prompt — digits pick an option,
+    /// `Enter`/`y` takes the first, `Esc` cancels.
+    fn approval_key(&mut self, key: KeyEvent) {
+        let Some(p) = self.approvals.first() else {
+            return;
+        };
+        let choice: Option<Option<String>> = match key.code {
+            KeyCode::Esc => Some(None),
+            KeyCode::Enter => Some(p.options.first().map(|(id, _)| id.clone())),
+            KeyCode::Char('y') | KeyCode::Char('a') => {
+                Some(p.options.first().map(|(id, _)| id.clone()))
+            }
+            KeyCode::Char(c) if c.is_ascii_digit() => {
+                let idx = if c == '0' {
+                    9
+                } else {
+                    c.to_digit(10).unwrap_or(0) as usize - 1
+                };
+                p.options.get(idx).map(|(id, _)| Some(id.clone()))
+            }
+            _ => None,
+        };
+        if let Some(answer) = choice {
+            let p = self.approvals.remove(0);
+            let _ = p.respond.send(answer);
+            self.status("approval answered");
+        }
+    }
+
+    /// `/`-prefixed chat commands.
+    pub fn slash_cmd(&mut self, input: &str) {
+        let body = input.trim_start_matches('/');
+        let (cmd, arg) = body
+            .split_once(char::is_whitespace)
+            .map(|(c, a)| (c, a.trim()))
+            .unwrap_or((body, ""));
+        match cmd {
+            "clear" => {
+                self.uc.clear_log();
+                self.status("log cleared");
+            }
+            "new" => {
+                let name = if arg.is_empty() {
+                    format!("session-{}", self.uc.len() + 1)
+                } else {
+                    arg.to_string()
+                };
+                let dir = self.work_dir.clone();
+                self.uc.create(&name, &dir);
+            }
+            "rename" => {
+                if arg.is_empty() {
+                    self.status("usage: /rename <name>");
+                } else {
+                    self.uc.rename(arg);
+                    self.status(format!("renamed → {arg}"));
+                }
+            }
+            "delete" => {
+                self.uc.delete_active();
+                self.status("session deleted");
+            }
+            "export" => self.export_active(),
+            "sessions" | "list" => self.list_sessions_to_chat(),
+            "model" => {
+                if arg.is_empty() {
+                    self.status(format!(
+                        "model: {} · cmd: {}",
+                        self.settings.get("agents.model", "(default)"),
+                        self.uc.cmd_template()
+                    ));
+                } else {
+                    self.settings.set("agents.model", arg);
+                    self.uc.set_model(arg);
+                    self.status(format!("model → {arg}"));
+                }
+            }
+            "acp" => {
+                let on = arg != "off";
+                self.settings.set("agents.acp", if on { "on" } else { "off" });
+                self.uc.set_acp(on);
+                self.status(format!("acp {}", if on { "on" } else { "off" }));
+            }
+            "tpl" | "template" => self.template_cmd(arg),
+            "quit" => self.should_quit = true,
+            "help" => self.help_to_chat(),
+            "" => self.status("unknown command: /"),
+            other => self.status(format!("unknown command: /{other}")),
+        }
+    }
+
+    /// `/tpl <name> [args]` — load an `[agents.templates]` prompt
+    /// into the chat draft with `{input}`/`{cwd}`/`{alias}` expanded.
+    fn template_cmd(&mut self, arg: &str) {
+        let mut parts = arg.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("");
+        let extra = parts.next().unwrap_or("").trim();
+        let tpls = self.uc.templates(&self.work_dir);
+        if name.is_empty() {
+            self.status(if tpls.is_empty() {
+                "no [agents.templates] in cli-agents.toml".to_string()
+            } else {
+                format!(
+                    "templates: {}",
+                    tpls.iter()
+                        .map(|(n, _)| n.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            });
+            return;
+        }
+        let Some((_, tpl)) = tpls.iter().find(|(n, _)| n == name) else {
+            self.status(format!("unknown template: {name}"));
+            return;
+        };
+        let alias = self
+            .uc
+            .active()
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        self.input = tpl
+            .replace("{input}", extra)
+            .replace("{cwd}", &self.work_dir.display().to_string())
+            .replace("{alias}", &alias);
+        self.status(format!("template {name} loaded — Enter to send"));
+    }
+
+    /// Export the active session to `<data>/chats/<name>.md`.
+    pub fn export_active(&mut self) {
+        match self.uc.export_active(&self.data_dir) {
+            Ok(path) => {
+                self.status(format!("exported {}", path.display()));
+                self.uc.push_note(&format!("exported session → {}", path.display()));
+            }
+            Err(e) => self.status(format!("export failed: {e}")),
+        }
+    }
+
+    /// `/help` — command list into the chat as a note line.
+    fn help_to_chat(&mut self) {
+        self.uc.push_note(
+            "/clear — clear chat log\n\
+             /new [name] — new session\n\
+             /rename <name> — rename session\n\
+             /delete — delete session\n\
+             /export — export session to <data>/chats/\n\
+             /sessions — list sessions\n\
+             /model [name] — show/set agent model\n\
+             /acp [on|off] — ZeroClaw ACP protocol\n\
+             /tpl <name> — load a [agents.templates] prompt\n\
+             /quit — exit\n\
+             /help — this list",
+        );
+    }
+
+    /// `/sessions` — session list into the chat as a note line.
+    fn list_sessions_to_chat(&mut self) {
+        let rows: Vec<String> = self
+            .uc
+            .sessions()
             .iter()
-            .position(|(v, _)| *v == view)
-            .map(|i| i as u8 + 1)
-        {
-            self.goto_tab_sub(top, 0);
-        }
-        true
-    }
-
-    /// Called every tick — fires the single-digit view switch on timeout
-    /// and auto-hides the Ctrl chord hint.
-    pub(crate) fn flush_pending_digit(&mut self) {
-        let Some((d, at)) = self.pending_digit else {
-            return;
-        };
-        if at.elapsed() >= std::time::Duration::from_millis(800) {
-            self.pending_digit = None;
-            self.goto_tab_sub(d, 0);
-        }
-        if self
-            .ctrl_held_at
-            .is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(1500))
-        {
-            self.ctrl_held = false;
-            self.ctrl_held_at = None;
-        }
-    }
-
-    /// `top` = tab number (1-8 = `meta::TABS`, 9 = Debug), `sub` = sub-tab
-    /// index (0 = just switch).
-    pub(crate) fn goto_tab_sub(&mut self, top: u8, sub: u8) {
-        const V: [View; 9] = [
-            View::Files,
-            View::Git,
-            View::Agents,
-            View::Tasks,
-            View::GitHub,
-            View::Notes,
-            View::Tools,
-            View::Settings,
-            View::Debug,
-        ];
-        if top == 0 {
-            return;
-        }
-        let Some(view) = V.get(top.saturating_sub(1) as usize).copied() else {
-            return;
-        };
-        self.view = view;
-        match view {
-            View::Git => {
-                if (1..=6).contains(&sub) {
-                    self.git_tab = GitTab::ALL[(sub - 1) as usize];
-                    self.git_focus = 1;
-                }
-                self.refresh_git();
-            }
-            View::Agents => {
-                if (1..=4).contains(&sub) {
-                    match sub {
-                        1 => self.agent_left = 0,
-                        2 => self.agent_left = 1,
-                        3 => self.agent_right = 0,
-                        _ => self.agent_right = 1,
-                    }
-                    self.agent_focus = if sub <= 2 { 0 } else { 2 };
-                }
-            }
-            View::Tasks => self.task_focus = 1,
-            View::GitHub => {
-                self.gh_focus = 1;
-                self.refresh_gh();
-                if (1..=7).contains(&sub) {
-                    self.gh_tab = crate::presentation::tui::github::GhTab::ALL[(sub - 1) as usize];
-                    self.refresh_gh();
-                }
-            }
-            View::Notes => self.note_focus = 0,
-            View::Tools => {
-                self.tool_focus = 1;
-                self.ensure_tools_scan();
-            }
-            _ => {}
-        }
-    }
-
-    /// Usage modal — j/k move section, g/G ends, q/Esc close.
-    pub(crate) fn usage_key(&mut self, key: KeyEvent) {
-        use crossterm::event::KeyCode;
-        let len = super::meta::usage_sections().len();
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.usage_sel = (self.usage_sel + 1).min(len.saturating_sub(1));
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.usage_sel = self.usage_sel.saturating_sub(1);
-            }
-            KeyCode::Char('g') => self.usage_sel = 0,
-            KeyCode::Char('G') => self.usage_sel = len.saturating_sub(1),
-            KeyCode::Char('q') | KeyCode::Esc | KeyCode::Enter => self.mode = Mode::Normal,
-            _ => {}
-        }
-    }
-
-    /// Tool detail modal — same verbs as the tools tab.
-    pub(crate) fn tool_peek_key(&mut self, key: KeyEvent) {
-        use crossterm::event::KeyCode;
-        match key.code {
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.mode = Mode::Normal,
-            KeyCode::Char('x') => {
-                self.mode = Mode::Normal;
-                if let Some(t) = self.tools.list().get(self.tool_sel) {
-                    if let Some(c) = t.2.first() {
-                        let (n, c) = (format!("{} (run)", t.0), c.clone());
-                        self.spawn_run(&n, &c);
-                    }
-                }
-            }
-            KeyCode::Char('h') => {
-                self.mode = Mode::Normal;
-                if let Some(t) = self.tools.list().get(self.tool_sel) {
-                    if let Some(c) = t.2.first() {
-                        let (n, c) = (t.0.clone(), c.clone());
-                        self.spawn_help(&n, &c);
-                    }
-                }
-            }
-            KeyCode::Char('v') => {
-                self.tools.check_version(self.tool_sel);
-            }
-            KeyCode::Char('p') => self.tool_pin_toggle(),
-            _ => {}
-        }
+            .enumerate()
+            .map(|(i, s)| {
+                format!(
+                    "{} {} — {} msg(s), dir {}",
+                    if i == self.uc.sel() { "*" } else { " " },
+                    s.name,
+                    s.log.len(),
+                    s.dir.display()
+                )
+            })
+            .collect();
+        self.uc.push_note(&rows.join("\n"));
     }
 }

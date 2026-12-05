@@ -1,9 +1,12 @@
-//! # `tui`
+//! # `cli-agents`
 //!
-//! Terminal file manager built with [`ratatui`] and the shared
-//! [`ratatui-ui`] design system. Follows Clean Architecture:
-//! `domain` (pure models/operations) → `application` (use cases + ports) →
-//! `adapters` (filesystem/preview/system) → `presentation` (TUI).
+//! Standalone headless-first coding-agent CLI with an optional
+//! interactive ratatui TUI. `cli-agents "<prompt>"` runs an agent
+//! headless and streams the reply to stdout; `cli-agents` (no args)
+//! opens the chat TUI (sessions, approvals, slash commands).
+//! Follows Clean Architecture: `domain` (pure models) → `application`
+//! (use cases + ports) → `adapters` (agent/ACP/sqlite stores) →
+//! `presentation` (TUI) / `cli` (binary arg parsing).
 //!
 //! [`ratatui`]: https://docs.rs/ratatui
 

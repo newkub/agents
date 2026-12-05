@@ -10,6 +10,7 @@ impl AgentManager {
         if let Some(sess) = self.sessions.get_mut(self.sel) {
             sess.log.clear();
             self.stream_open = false;
+            self.busy = false;
             self.save();
         }
     }
@@ -42,11 +43,13 @@ impl AgentManager {
             text: msg.to_string(),
             at: now(),
         });
+        self.busy = true;
         let reply =
-            match crate::adapters::agent_cmd::run_agent(&self.cmd_template(), &name, msg, &dir) {
+            match crate::adapters::agent_cmd::run_agent(&self.cmd_resolved(), &name, msg, &dir) {
                 Ok(out) => out.trim().to_string(),
                 Err(e) => format!("⚠ {e}"),
             };
+        self.busy = false;
         let sess = &mut self.sessions[self.sel];
         sess.log.push(ChatMsg {
             role: "agent".into(),
