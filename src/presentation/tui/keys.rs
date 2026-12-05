@@ -2,6 +2,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::adapters::agent_cmd;
+
 use super::app::{AgentsApp, Mode};
 
 impl AgentsApp {
@@ -85,11 +87,15 @@ impl AgentsApp {
                 if !name.is_empty() {
                     if create {
                         let dir = self.work_dir.clone();
-                        self.uc.create(&name, &dir);
-                        self.status(format!("session '{name}' created"));
+                        match self.uc.create_session(&name, &dir) {
+                            Ok(_) => self.status(format!("session '{name}' created")),
+                            Err(e) => self.status(format!("create failed: {e}")),
+                        }
                     } else {
-                        self.uc.rename(&name);
-                        self.status(format!("renamed → {name}"));
+                        match self.uc.rename_active(&name) {
+                            Ok(()) => self.status(format!("renamed → {name}")),
+                            Err(e) => self.status(format!("rename failed: {e}")),
+                        }
                     }
                 }
             }
@@ -195,14 +201,19 @@ impl AgentsApp {
                     arg.to_string()
                 };
                 let dir = self.work_dir.clone();
-                self.uc.create(&name, &dir);
+                match self.uc.create_session(&name, &dir) {
+                    Ok(_) => self.status(format!("session '{name}' created")),
+                    Err(e) => self.status(format!("create failed: {e}")),
+                }
             }
             "rename" => {
                 if arg.is_empty() {
                     self.status("usage: /rename <name>");
                 } else {
-                    self.uc.rename(arg);
-                    self.status(format!("renamed → {arg}"));
+                    match self.uc.rename_active(arg) {
+                        Ok(()) => self.status(format!("renamed → {arg}")),
+                        Err(e) => self.status(format!("rename failed: {e}")),
+                    }
                 }
             }
             "delete" => {
@@ -268,10 +279,7 @@ impl AgentsApp {
             .active()
             .map(|s| s.name.clone())
             .unwrap_or_default();
-        self.input = tpl
-            .replace("{input}", extra)
-            .replace("{cwd}", &self.work_dir.display().to_string())
-            .replace("{alias}", &alias);
+        self.input = agent_cmd::expand_template(tpl, extra, &self.work_dir, &alias);
         self.status(format!("template {name} loaded — Enter to send"));
     }
 
