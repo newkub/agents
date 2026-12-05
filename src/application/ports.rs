@@ -79,6 +79,13 @@ pub trait AgentOps {
 
     /// Enable/disable the ACP protocol path.
     fn set_acp_enabled(&mut self, on: bool);
+
+    /// Set the active session's working-dir override (`--cwd`).
+    /// Empty path clears the override (falls back to `dir`).
+    fn set_work_dir(&mut self, dir: &Path);
+
+    /// Insert or replace a session by name (import/restore). Persists.
+    fn upsert_session(&mut self, sess: AgentSession);
 }
 
 /// Re-exported stream event (defined in `adapters::agent_run`).

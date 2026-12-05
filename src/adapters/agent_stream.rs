@@ -24,7 +24,7 @@ impl AgentManager {
             return Err(Error::System("no session".into()));
         };
         let name = sess.name.clone();
-        let dir = sess.dir.clone();
+        let dir = sess.work_dir().to_path_buf();
         self.send_user(msg)?;
         self.busy = true;
         self.status = "sending…".into();

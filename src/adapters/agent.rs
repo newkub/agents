@@ -88,6 +88,7 @@ impl AgentManager {
             mgr.sessions.push(AgentSession {
                 name: "default".into(),
                 dir: work.to_path_buf(),
+                work_dir: PathBuf::new(),
                 log: vec![],
             });
         }
@@ -187,6 +188,7 @@ impl AgentManager {
         self.sessions.push(AgentSession {
             name: name.to_string(),
             dir: dir.to_path_buf(),
+            work_dir: PathBuf::new(),
             log: vec![],
         });
         self.sel = self.sessions.len() - 1;
@@ -208,6 +210,29 @@ impl AgentManager {
         }
         self.sessions.remove(self.sel);
         self.sel = self.sel.min(self.sessions.len().saturating_sub(1));
+        self.save();
+    }
+
+    /// Set the active session's working-dir override (`--cwd`).
+    /// An empty path clears the override.
+    pub fn set_work_dir(&mut self, dir: &Path) {
+        if let Some(sess) = self.sessions.get_mut(self.sel) {
+            sess.work_dir = dir.to_path_buf();
+            self.save();
+        }
+    }
+
+    /// Insert or replace a session by name (import/restore).
+    /// Existing sessions keep their position; new ones are appended.
+    pub fn upsert_session(&mut self, sess: AgentSession) {
+        match self
+            .sessions
+            .iter()
+            .position(|s| s.name == sess.name)
+        {
+            Some(i) => self.sessions[i] = sess,
+            None => self.sessions.push(sess),
+        }
         self.save();
     }
 
@@ -309,5 +334,11 @@ impl crate::application::ports::AgentOps for AgentManager {
     }
     fn set_acp_enabled(&mut self, on: bool) {
         AgentManager::set_acp_enabled(self, on)
+    }
+    fn set_work_dir(&mut self, dir: &Path) {
+        AgentManager::set_work_dir(self, dir)
+    }
+    fn upsert_session(&mut self, sess: AgentSession) {
+        AgentManager::upsert_session(self, sess)
     }
 }

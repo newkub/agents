@@ -7,8 +7,8 @@ use std::sync::mpsc::Receiver;
 
 use super::paths;
 use super::ports::{AgentEvent, AgentOps, ApprovalPrompt};
-use crate::domain::agents::AgentSession;
-use crate::shared::kernel::Result;
+use crate::domain::agents::{AgentSession, SessionStats};
+use crate::shared::kernel::{Error, Result};
 
 /// Agents facade — sessions, chat log, streaming sends, approvals.
 pub struct AgentsUseCase<A: AgentOps> {
@@ -54,6 +54,153 @@ impl<A: AgentOps> AgentsUseCase<A> {
     pub fn select_last(&mut self) {
         let i = self.adapter.most_recent();
         self.adapter.select(i);
+    }
+
+    /// Find a session index by exact then case-insensitive name.
+    /// Single source for name lookup — used by CLI and TUI.
+    #[must_use]
+    pub fn find(&self, name: &str) -> Option<usize> {
+        let want = name.trim();
+        self.sessions()
+            .iter()
+            .position(|s| s.name == want)
+            .or_else(|| {
+                let w = want.to_lowercase();
+                self.sessions()
+                    .iter()
+                    .position(|s| s.name.to_lowercase() == w)
+            })
+    }
+
+    /// Create a session named `name` in `dir` — validates the name and
+    /// rejects duplicates. Returns the new session index.
+    pub fn create_session(&mut self, name: &str, dir: &Path) -> Result<usize> {
+        let name = crate::application::validate::name(name).map_err(Error::System)?;
+        if self.find(&name).is_some() {
+            return Err(Error::System(format!("session already exists: {name}")));
+        }
+        self.adapter.create(&name, dir);
+        Ok(self.adapter.len().saturating_sub(1))
+    }
+
+    /// Rename the active session (validated, persisted).
+    pub fn rename_active(&mut self, name: &str) -> Result<()> {
+        let name = crate::application::validate::name(name).map_err(Error::System)?;
+        self.adapter.rename_sel(&name);
+        Ok(())
+    }
+
+    /// Delete the session named `name` (find + select + delete).
+    pub fn delete_named(&mut self, name: &str) -> Result<()> {
+        let idx = self
+            .find(name)
+            .ok_or_else(|| Error::System(format!("session not found: {name}")))?;
+        self.adapter.select(idx);
+        self.adapter.delete_sel();
+        Ok(())
+    }
+
+    /// Serialize session `name` to JSON and write it to `out`, or
+    /// `<data>/exports/<name>.json` when `out` is `None`.
+    pub fn export_named(
+        &self,
+        name: &str,
+        data_dir: &Path,
+        out: Option<&Path>,
+    ) -> Result<PathBuf> {
+        let idx = self
+            .find(name)
+            .ok_or_else(|| Error::System(format!("session not found: {name}")))?;
+        let sess = &self.sessions()[idx];
+        let json = serde_json::to_string_pretty(sess)
+            .map_err(|e| Error::System(format!("export encode: {e}")))?;
+        let path = match out {
+            Some(p) => p.to_path_buf(),
+            None => {
+                let _ = std::fs::create_dir_all(paths::exports_dir(data_dir));
+                paths::exports_dir(data_dir).join(format!("{}.json", safe_name(&sess.name)))
+            }
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, json)?;
+        Ok(path)
+    }
+
+    /// Import session(s) from a JSON file — accepts a single
+    /// `AgentSession` object or an array. Existing names are replaced.
+    /// Returns the imported session names.
+    pub fn import_session(&mut self, file: &Path) -> Result<Vec<String>> {
+        let text = std::fs::read_to_string(file)?;
+        let sessions: Vec<AgentSession> =
+            serde_json::from_str::<Vec<AgentSession>>(&text)
+                .or_else(|_| {
+                    serde_json::from_str::<AgentSession>(&text).map(|s| vec![s])
+                })
+                .map_err(|e| {
+                    Error::System(format!("import parse: {e}"))
+                })?;
+        if sessions.is_empty() {
+            return Err(Error::System("import file has no sessions".into()));
+        }
+        let names: Vec<String> = sessions.iter().map(|s| s.name.clone()).collect();
+        for sess in sessions {
+            if sess.name.trim().is_empty() {
+                return Err(Error::System("imported session has empty name".into()));
+            }
+            self.adapter.upsert_session(sess);
+        }
+        Ok(names)
+    }
+
+    /// Set the active session's working-dir override (`--cwd`).
+    pub fn set_work_dir(&mut self, dir: &Path) {
+        self.adapter.set_work_dir(dir);
+    }
+
+    /// Per-session usage stats (`stats` command). `name` filters to a
+    /// single session; `None` returns all. Token counts are `None` —
+    /// the backend does not report usage.
+    #[must_use]
+    pub fn stats(&self, name: Option<&str>) -> Vec<SessionStats> {
+        let sessions: Vec<&AgentSession> = match name {
+            Some(n) => self
+                .find(n)
+                .map(|i| vec![&self.sessions()[i]])
+                .unwrap_or_default(),
+            None => self.sessions().iter().collect(),
+        };
+        sessions
+            .into_iter()
+            .map(|s| {
+                let mut user = 0;
+                let mut agent = 0;
+                let mut tool = 0;
+                let mut chars = 0usize;
+                for m in &s.log {
+                    chars += m.text.len();
+                    match m.role.as_str() {
+                        "user" => user += 1,
+                        "agent" => agent += 1,
+                        "tool" => tool += 1,
+                        _ => {}
+                    }
+                }
+                SessionStats {
+                    name: s.name.clone(),
+                    dir: s.dir.clone(),
+                    work_dir: s.work_dir().to_path_buf(),
+                    messages: s.log.len(),
+                    user,
+                    agent,
+                    tool,
+                    chars,
+                    tokens: None,
+                    last_at: s.last_at(),
+                }
+            })
+            .collect()
     }
 
     /// Cycle selection by `delta` (wraps).
@@ -167,12 +314,9 @@ impl<A: AgentOps> AgentsUseCase<A> {
     }
 }
 
-/// Write `sess`'s log as markdown into `dir` (`<name>.md`).
-pub fn export_session(sess: &AgentSession, dir: &Path) -> PathBuf {
-    let _ = std::fs::create_dir_all(dir);
-    let safe: String = sess
-        .name
-        .chars()
+/// Filesystem-safe session name for export filenames.
+fn safe_name(name: &str) -> String {
+    name.chars()
         .map(|c| {
             if c.is_alphanumeric() || c == '-' || c == '_' {
                 c
@@ -180,7 +324,13 @@ pub fn export_session(sess: &AgentSession, dir: &Path) -> PathBuf {
                 '_'
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Write `sess`'s log as markdown into `dir` (`<name>.md`).
+pub fn export_session(sess: &AgentSession, dir: &Path) -> PathBuf {
+    let _ = std::fs::create_dir_all(dir);
+    let safe = safe_name(&sess.name);
     let path = dir.join(format!("{safe}.md"));
     let mut md = format!("# {}\n\n", sess.name);
     for m in &sess.log {

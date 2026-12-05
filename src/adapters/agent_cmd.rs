@@ -87,6 +87,64 @@ pub fn agent_cmd(root: &Path) -> String {
     "zeroclaw agent -a {alias} -m {msg}".into()
 }
 
+/// `[agents] allow` entries — permission allowlist patterns.
+/// Syntax: `allow = ["cargo *", "git status"]` (TOML-ish array) or
+/// `allow = "cmd"` (single pattern); multiple `allow` lines accumulate.
+/// Matching semantics ([`allow_match`]): a pattern is either an exact
+/// string match or a prefix glob — a trailing `*` matches any command
+/// starting with the preceding text (`"cargo *"` matches
+/// `"cargo build --release"`). `"*"` alone allows everything.
+pub fn agent_allow(root: &Path) -> Vec<String> {
+    let mut out = vec![];
+    for line in agents_section(root) {
+        let Some(v) = line.strip_prefix("allow") else {
+            continue;
+        };
+        let Some(val) = v.trim_start().strip_prefix('=') else {
+            continue;
+        };
+        let val = val.trim();
+        if let Some(inner) = val.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            for part in inner.split(',') {
+                let p = part.trim().trim_matches('"').trim_matches('\'');
+                if !p.is_empty() {
+                    out.push(p.to_string());
+                }
+            }
+        } else {
+            let p = val.trim_matches('"').trim_matches('\'');
+            if !p.is_empty() {
+                out.push(p.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Does any allowlist pattern match `text`? Exact match, `"*"`
+/// match-all, or trailing-`*` prefix glob (whitespace-normalized).
+pub fn allow_match(patterns: &[String], text: &str) -> bool {
+    let t = text.trim();
+    patterns.iter().any(|p| {
+        let p = p.trim();
+        if p == "*" || p == t {
+            return true;
+        }
+        if let Some(prefix) = p.strip_suffix('*') {
+            let prefix = prefix.trim_end();
+            return !prefix.is_empty() && t.starts_with(prefix);
+        }
+        false
+    })
+}
+
+/// Expand `{input}`/`{cwd}`/`{alias}` in a prompt template.
+pub fn expand_template(tpl: &str, input: &str, cwd: &Path, alias: &str) -> String {
+    tpl.replace("{input}", input)
+        .replace("{cwd}", &cwd.display().to_string())
+        .replace("{alias}", alias)
+}
+
 /// `[agents.templates]` entries — `name = "prompt"`.
 /// Tokens `{input}`/`{cwd}`/`{alias}` are expanded by the caller.
 pub fn agent_templates(root: &Path) -> Vec<(String, String)> {

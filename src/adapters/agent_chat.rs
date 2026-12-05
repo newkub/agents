@@ -37,7 +37,7 @@ impl AgentManager {
             return Err(crate::shared::kernel::Error::System("no session".into()));
         };
         let name = sess.name.clone();
-        let dir = sess.dir.clone();
+        let dir = sess.work_dir().to_path_buf();
         sess.log.push(ChatMsg {
             role: "user".into(),
             text: msg.to_string(),

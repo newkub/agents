@@ -44,3 +44,9 @@ pub fn acp_sessions_path(data: &Path) -> PathBuf {
 pub fn chats_dir(data: &Path) -> PathBuf {
     data.join("chats")
 }
+
+/// `<data>/exports` — `session export` JSON output directory.
+#[must_use]
+pub fn exports_dir(data: &Path) -> PathBuf {
+    data.join("exports")
+}
