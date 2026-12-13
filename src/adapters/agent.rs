@@ -1,11 +1,11 @@
-//! Agent sessions — ZeroClaw-backed chat sessions for cli-agents.
+//! Agent sessions — ZeroClaw-backed chat sessions for agents.
 //!
 //! Sessions persist to `<data-dir>/agents.db` `agents` table as JSON
 //! blobs (legacy `<data-dir>/agents.json` kept as fallback/import
 //! source). Each message runs `zeroclaw agent -a <alias> -m <msg>`
 //! (one-shot; the runtime keeps provider/session state itself) or the
 //! ZeroClaw ACP protocol (`zeroclaw acp`, streamed deltas) when
-//! available. Custom command via `cli-agents.toml` `[agents]
+//! available. Custom command via `agents.toml` `[agents]
 //! cmd = "... {alias} ... {msg} ..."` (legacy `.tui.toml` still read).
 
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ pub struct AgentManager {
 impl AgentManager {
     /// Load sessions from `<state>/agents.db` (legacy `agents.json`
     /// imported when the table is empty; JSON fallback if sqlite fails).
-    /// `state` is the cli-agents data dir; `work` is the working dir used
+    /// `state` is the agents data dir; `work` is the working dir used
     /// for the default session, command-template lookup and templates.
     #[must_use]
     pub fn load(state: &Path, work: &Path) -> Self {

@@ -25,7 +25,7 @@ pub enum Mode {
     RenameSession,
 }
 
-/// The cli-agents application.
+/// The agents application.
 pub struct AgentsApp {
     /// Agents use case over the `AgentOps` port.
     pub uc: AgentsUseCase<AgentManager>,
@@ -152,7 +152,7 @@ impl AgentsApp {
 }
 
 /// One-time import of legacy `.tui/` state (from the monolith) into
-/// the cli-agents data dir: `agents.json`, `acp_sessions.json`.
+/// the agents data dir: `agents.json`, `acp_sessions.json`.
 fn migrate_legacy(work: &PathBuf, data: &PathBuf) {
     let legacy = work.join(".tui");
     if !legacy.is_dir() {

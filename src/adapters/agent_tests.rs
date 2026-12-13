@@ -4,7 +4,7 @@ use super::agent::*;
 
 #[test]
 fn session_lifecycle() {
-    let dir = std::env::temp_dir().join(format!("cli-agents-agent-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("agents-agent-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut m = AgentManager::load(&dir, &dir);
@@ -20,7 +20,7 @@ fn session_lifecycle() {
 
 #[test]
 fn send_uses_cmd_template() {
-    let dir = std::env::temp_dir().join(format!("cli-agents-agent2-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("agents-agent2-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let mut m = AgentManager::load(&dir, &dir);

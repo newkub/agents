@@ -258,7 +258,7 @@ impl AgentsApp {
         let tpls = self.uc.templates(&self.work_dir);
         if name.is_empty() {
             self.status(if tpls.is_empty() {
-                "no [agents.templates] in cli-agents.toml".to_string()
+                "no [agents.templates] in agents.toml".to_string()
             } else {
                 format!(
                     "templates: {}",

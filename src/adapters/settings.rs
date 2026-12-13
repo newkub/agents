@@ -35,7 +35,7 @@ pub const OPTIONS: &[(&str, &str, &[&str])] = &[
 impl Settings {
     /// Load settings from `<dir>/agents.db` (legacy `settings.json`
     /// imported on first run; missing = defaults). `dir` is the
-    /// cli-agents data dir.
+    /// agents data dir.
     #[must_use]
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("settings.json");

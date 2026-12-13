@@ -1,7 +1,7 @@
-//! Data-dir resolution — single source for where cli-agents stores state.
+//! Data-dir resolution — single source for where agents stores state.
 //!
-//! Priority: explicit `--data-dir` > `CLI_AGENTS_HOME` env >
-//! `~/cli-agents`. Sessions/settings live in `<data-dir>/agents.db`
+//! Priority: explicit `--data-dir` > `AGENTS_HOME` env >
+//! `~/agents`. Sessions/settings live in `<data-dir>/agents.db`
 //! (JSON fallbacks: `agents.json`, `settings.json`), ACP session ids in
 //! `<data-dir>/acp_sessions.json`, exported chats in
 //! `<data-dir>/chats/`.
@@ -16,12 +16,12 @@ pub fn data_dir(flag: Option<&Path>) -> PathBuf {
             return d.to_path_buf();
         }
     }
-    if let Ok(d) = std::env::var("CLI_AGENTS_HOME") {
+    if let Ok(d) = std::env::var("AGENTS_HOME") {
         if !d.trim().is_empty() {
             return PathBuf::from(d);
         }
     }
-    home_dir().join("cli-agents")
+    home_dir().join("agents")
 }
 
 /// `$HOME` on unix, `%USERPROFILE%` on Windows, `.` as last resort.

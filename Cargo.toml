@@ -1,22 +1,22 @@
 [package]
-name = "cli-agents"
-description = "Wrikka cli-agents — headless-first coding-agent CLI + TUI (ratatui, clean arch)"
+name = "agents"
+description = "Wrikka agents — headless-first coding-agent CLI + TUI (ratatui, clean arch)"
 edition = "2021"
 version = "0.1.0"
 authors = ["Wrikka Team"]
 license = "MIT"
-repository = "https://github.com/wrikka/cli-agents"
-homepage = "https://github.com/wrikka/cli-agents"
+repository = "https://github.com/wrikka/agents"
+homepage = "https://github.com/wrikka/agents"
 rust-version = "1.70"
-keywords = ["cli-agents", "coding-agent", "zeroclaw", "acp", "ratatui"]
+keywords = ["agents", "coding-agent", "zeroclaw", "acp", "ratatui"]
 categories = ["command-line-utilities"]
 
 [lib]
-name = "cli_agents"
+name = "agents"
 path = "src/lib.rs"
 
 [[bin]]
-name = "cli-agents"
+name = "agents"
 path = "src/main.rs"
 
 [dependencies]

@@ -17,7 +17,7 @@ use crate::shared::kernel::{Error, Result};
 use super::app::AgentsApp;
 
 /// Run the agents TUI until the user quits.
-/// `data_dir` is the resolved cli-agents data dir; `work_dir` is the
+/// `data_dir` is the resolved agents data dir; `work_dir` is the
 /// process cwd sessions default to; `select_last` resumes the most
 /// recently active session (`--continue`).
 pub fn run(data_dir: PathBuf, select_last: bool) -> Result<()> {

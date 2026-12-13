@@ -33,7 +33,7 @@ impl AgentsApp {
         }
     }
 
-    /// `cli-agents — <session> · <status>` title line.
+    /// `agents — <session> · <status>` title line.
     fn render_header(&self, area: Rect, frame: &mut Frame<'_>) {
         let sess = self
             .uc
@@ -43,7 +43,7 @@ impl AgentsApp {
         let busy = if self.uc.busy() { " · sending…" } else { "" };
         let line = Line::from(vec![
             Span::styled(
-                format!(" cli-agents · {sess}{busy} "),
+                format!(" agents · {sess}{busy} "),
                 self.theme.primary_style(),
             ),
             Span::styled(

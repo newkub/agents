@@ -1,4 +1,4 @@
-//! Agent command resolution + one-shot runner — `cli-agents.toml`
+//! Agent command resolution + one-shot runner — `agents.toml`
 //! `[agents]` config (legacy `.tui.toml` still read),
 //! `[agents.templates]` prompts, and the `{alias}`/`{msg}`/`{model}`
 //! subprocess runner (split from `agent_run.rs`).
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use crate::shared::kernel::{Error, Result};
 
 /// Config filenames checked per ancestor dir, in order.
-const CONFIG_FILES: &[&str] = &["cli-agents.toml", ".tui.toml"];
+const CONFIG_FILES: &[&str] = &["agents.toml", ".tui.toml"];
 
 /// First existing config file walking up from `root`.
 fn config_file(root: &Path) -> Option<std::path::PathBuf> {
@@ -71,7 +71,7 @@ fn templates_section(root: &Path) -> Vec<String> {
     out
 }
 
-/// Resolve the agent command: `cli-agents.toml` `[agents] cmd` walking
+/// Resolve the agent command: `agents.toml` `[agents] cmd` walking
 /// up from `root` (legacy `.tui.toml` fallback), else zeroclaw default.
 pub fn agent_cmd(root: &Path) -> String {
     for line in agents_section(root) {

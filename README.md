@@ -1,4 +1,4 @@
-# cli-agents
+# agents
 
 A headless-first coding-agent CLI + TUI — ratatui interface over ZeroClaw (ACP or one-shot runner), clean architecture, session persistence in SQLite.
 
@@ -8,7 +8,7 @@ A headless-first coding-agent CLI + TUI — ratatui interface over ZeroClaw (ACP
 
 Run coding agents from the shell — prompt in, streamed reply out — with or without the TUI.
 
-`cli-agents` drives ZeroClaw (`zeroclaw acp` streaming protocol when available, else a configurable `zeroclaw agent` one-shot command) through adapter ports. Bare `cli-agents` opens the ratatui TUI; `cli-agents "<prompt>"` runs headless with the reply streamed to stdout; sessions persist in `<data-dir>/agents.db`.
+`agents` drives ZeroClaw (`zeroclaw acp` streaming protocol when available, else a configurable `zeroclaw agent` one-shot command) through adapter ports. Bare `agents` opens the ratatui TUI; `agents "<prompt>"` runs headless with the reply streamed to stdout; sessions persist in `<data-dir>/agents.db`.
 
 ## Features
 
@@ -16,12 +16,12 @@ The capability set of the crate.
 
 | Feature | Description | Concept | Principle |
 |---|---|---|---|
-| Headless Runs | `cli-agents "<prompt>"` streams the agent reply to stdout | `AgentEvent` stream (Delta/Tool/Done) | Agents compose in scripts |
+| Headless Runs | `agents "<prompt>"` streams the agent reply to stdout | `AgentEvent` stream (Delta/Tool/Done) | Agents compose in scripts |
 | Interactive TUI | Bare/`tui`/`-c` → ratatui session UI | `presentation::tui` | Same sessions, visual mode |
 | Session Store | Sessions/messages in `agents.db` (sqlite); legacy `agents.json` fallback | `agent_store` adapter | Resume and audit |
 | Session Ops | `new`/`delete`/`sessions`/`session list`/`export`/`import`/`attach`/`stats` | session management cmds | Portable chat logs |
 | ACP Protocol | ZeroClaw ACP streaming (`zeroclaw acp`) with persisted session ids | `adapters::acp` + `acp_sessions.json` | Stateful agent sessions |
-| Permission Gate | Headless approvals auto-deny unless the command matches `[agents] allow` in `cli-agents.toml` | exact strings or prefix globs (`"cargo *"`) | Safe headless autonomy |
+| Permission Gate | Headless approvals auto-deny unless the command matches `[agents] allow` in `agents.toml` | exact strings or prefix globs (`"cargo *"`) | Safe headless autonomy |
 | Clean Architecture | `domain → application → adapters → presentation` | agent/acp/settings ports | Backend swappable |
 
 ## How it Works
@@ -36,8 +36,8 @@ argv ──► cli::dispatch ──► Outcome::Interactive → presentation::tu
                         ┌───────────────────────────────┼────────────────────┐
                         ▼                               ▼                    ▼
               adapters::agent/acp               adapters::sqlite      adapters::settings
-              (zeroclaw acp | agent cmd)        (agents.db)           (cli-agents.toml)
-data dir: agents.db · acp_sessions.json · chats/ · exports/   (CLI_AGENTS_HOME, default ~/cli-agents)
+              (zeroclaw acp | agent cmd)        (agents.db)           (agents.toml)
+data dir: agents.db · acp_sessions.json · chats/ · exports/   (AGENTS_HOME, default ~/agents)
 ```
 
 ## Get Started
@@ -45,10 +45,10 @@ data dir: agents.db · acp_sessions.json · chats/ · exports/   (CLI_AGENTS_HOM
 Prerequisites — Rust 1.70+ (`rustup`), ZeroClaw (`zeroclaw`) on PATH; verify with `cargo --version` and `zeroclaw --version`.
 
 ```bash
-git clone https://github.com/wrikka/cli-agents && cd cli-agents
+git clone https://github.com/wrikka/agents && cd agents
 cargo build --release
-./target/release/cli-agents "summarize this repo"
-./target/release/cli-agents sessions
+./target/release/agents "summarize this repo"
+./target/release/agents sessions
 ```
 
 Expected: the agent reply streams to stdout; `sessions` lists stored sessions.
@@ -60,40 +60,40 @@ Subcommands for scripting; prompt strings and bare invocation for agent runs and
 ### TUI
 
 ```bash
-cli-agents                  # interactive agent TUI
-cli-agents tui              # explicit
-cli-agents -c               # resume most recent session
+agents                  # interactive agent TUI
+agents tui              # explicit
+agents -c               # resume most recent session
 ```
 
 ### Headless prompt
 
 ```bash
-cli-agents "refactor src/main.rs" --cwd /path/to/repo
-cli-agents "run the tests" --model <name> --session work
-cli-agents -- "prompt starting with a dash"
+agents "refactor src/main.rs" --cwd /path/to/repo
+agents "run the tests" --model <name> --session work
+agents -- "prompt starting with a dash"
 ```
 
 ### CLI
 
 ```bash
-cli-agents sessions | session list
-cli-agents new <name>
-cli-agents delete <name>
-cli-agents export <name>                  # session log → <data>/chats/ (markdown)
-cli-agents session export <name> [--out f]   # session as JSON
-cli-agents session import <file>
-cli-agents attach <name> [--follow] [-f]  # tail session messages
-cli-agents stats [--session <name>] [--json]
+agents sessions | session list
+agents new <name>
+agents delete <name>
+agents export <name>                  # session log → <data>/chats/ (markdown)
+agents session export <name> [--out f]   # session as JSON
+agents session import <file>
+agents attach <name> [--follow] [-f]  # tail session messages
+agents stats [--session <name>] [--json]
 ```
 
 ## Configuration
 
-`cli-agents.toml` and global flags.
+`agents.toml` and global flags.
 
 | Variable / file | Required | Purpose |
 |---|---|---|
-| `cli-agents.toml` | no | `[agents] cmd` template (default `zeroclaw agent -a {{alias}} -m {{msg}}`), `[agents] model`, `[agents] allow` permission globs, `[agents.templates]` prompt templates |
-| `--data-dir <dir>` / `CLI_AGENTS_HOME` | no | Data directory (default `~/cli-agents`) |
+| `agents.toml` | no | `[agents] cmd` template (default `zeroclaw agent -a {{alias}} -m {{msg}}`), `[agents] model`, `[agents] allow` permission globs, `[agents.templates]` prompt templates |
+| `--data-dir <dir>` / `AGENTS_HOME` | no | Data directory (default `~/agents`) |
 | `-c` / `--continue` | no | Resume most recent session |
 | `--session <name>` | no | Use a named session |
 | `--cwd <dir>` | no | Run the agent in `<dir>` |
@@ -110,19 +110,19 @@ Agent-facing contract for contributors.
 
 - `src/application/ports.rs` — port traits adapters implement
 - `src/cli.rs` `print_usage` — canonical command surface
-- `cli-agents.toml` `[agents] allow` — headless permission gate
-- Backend: ZeroClaw ACP (`zeroclaw acp`) when available, else `cli-agents.toml` `[agents] cmd`
+- `agents.toml` `[agents] allow` — headless permission gate
+- Backend: ZeroClaw ACP (`zeroclaw acp`) when available, else `agents.toml` `[agents] cmd`
 
 ## API References
 
 Subcommands and flags.
 
-### `cli-agents <command>`
+### `agents <command>`
 
 | API | Option | Description |
 |---|---|---|
-| `cli-agents <command>` | `--` | `tui`, `sessions`/`session list`, `new`, `delete`, `export`, `session export`, `session import`, `attach`, `stats`, `help`; or a `"<prompt>"` for headless run |
-| | `--data-dir <dir>` | Data dir (env `CLI_AGENTS_HOME`, default `~/cli-agents`) |
+| `agents <command>` | `--` | `tui`, `sessions`/`session list`, `new`, `delete`, `export`, `session export`, `session import`, `attach`, `stats`, `help`; or a `"<prompt>"` for headless run |
+| | `--data-dir <dir>` | Data dir (env `AGENTS_HOME`, default `~/agents`) |
 | | `--json` | Machine-readable output (list commands) |
 | | `-c` / `--continue` | Resume most recent session |
 | | `--session <name>` | Use a named session |
@@ -141,12 +141,12 @@ Documentation and project files.
 
 - `Cargo.toml` — crate metadata and dependencies
 - `src/cli.rs` — dispatch and canonical usage text
-- `src/application/paths.rs` — data-dir resolution (`--data-dir` > `CLI_AGENTS_HOME` > `~/cli-agents`)
+- `src/application/paths.rs` — data-dir resolution (`--data-dir` > `AGENTS_HOME` > `~/agents`)
 
 ## Development
 
 ```bash
-git clone https://github.com/wrikka/cli-agents && cd cli-agents
+git clone https://github.com/wrikka/agents && cd agents
 cargo check
 cargo test
 cargo clippy --all-targets

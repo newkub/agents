@@ -1,4 +1,4 @@
-//! Non-interactive subcommands + headless prompt for `cli-agents`.
+//! Non-interactive subcommands + headless prompt for `agents`.
 //!
 //! All commands go through the `AgentOps` port (`AgentsUseCase`) so
 //! the CLI and the TUI share the same session store and runner.
@@ -8,15 +8,15 @@
 
 use std::path::{Path, PathBuf};
 
-use cli_agents::adapters::agent::AgentManager;
-use cli_agents::adapters::agent_cmd;
-use cli_agents::adapters::settings::Settings;
-use cli_agents::adapters::sqlite::SqliteDb;
-use cli_agents::application::agents::AgentsUseCase;
-use cli_agents::application::paths;
-use cli_agents::application::ports::{AgentEvent, ApprovalPrompt};
-use cli_agents::application::settings::SettingsUseCase;
-use cli_agents::domain::agents::AgentSession;
+use agents::adapters::agent::AgentManager;
+use agents::adapters::agent_cmd;
+use agents::adapters::settings::Settings;
+use agents::adapters::sqlite::SqliteDb;
+use agents::application::agents::AgentsUseCase;
+use agents::application::paths;
+use agents::application::ports::{AgentEvent, ApprovalPrompt};
+use agents::application::settings::SettingsUseCase;
+use agents::domain::agents::AgentSession;
 use serde_json::{json, Value};
 
 /// Result of dispatching CLI args.
@@ -302,7 +302,7 @@ pub fn dispatch(args: Vec<String>) -> Result<Outcome, String> {
                 Ok(Outcome::Done)
             }
             _ => Err(
-                "usage: cli-agents session list|export <name> [--out f]|import <file>"
+                "usage: agents session list|export <name> [--out f]|import <file>"
                     .into(),
             ),
         },
@@ -333,19 +333,19 @@ pub fn dispatch(args: Vec<String>) -> Result<Outcome, String> {
             Ok(Outcome::Done)
         }
         other => Err(format!(
-            "unknown command '{other}' — try `cli-agents help`"
+            "unknown command '{other}' — try `agents help`"
         )),
     }
 }
 
 fn print_usage() {
     println!(
-        "cli-agents — headless-first coding-agent CLI + TUI\n\
+        "agents — headless-first coding-agent CLI + TUI\n\
          \n\
          USAGE:\n\
-         \x20   cli-agents [tui] [--continue] [--data-dir <dir>]   interactive TUI (default)\n\
-         \x20   cli-agents \"<prompt>\" [flags]                   run agent headless, stream reply\n\
-         \x20   cli-agents <cmd> [args] [--json] [--data-dir <dir>]\n\
+         \x20   agents [tui] [--continue] [--data-dir <dir>]   interactive TUI (default)\n\
+         \x20   agents \"<prompt>\" [flags]                   run agent headless, stream reply\n\
+         \x20   agents <cmd> [args] [--json] [--data-dir <dir>]\n\
          \n\
          COMMANDS:\n\
          \x20   sessions | session list              list agent sessions\n\
@@ -366,18 +366,18 @@ fn print_usage() {
          \x20   --tpl <name>               apply a [agents.templates] prompt to the input\n\
          \x20   --out <file>               output file (session export)\n\
          \x20   --follow, -f               attach: keep tailing for new messages\n\
-         \x20   --data-dir <dir>           data dir (env CLI_AGENTS_HOME, default ~/cli-agents)\n\
+         \x20   --data-dir <dir>           data dir (env AGENTS_HOME, default ~/agents)\n\
          \x20   --json                     machine-readable output (list commands)\n\
          \x20   --                         treat all following args as the prompt\n\
          \n\
          Headless approvals: permission prompts auto-deny unless the command\n\
-         matches `[agents] allow` in cli-agents.toml — entries are exact\n\
+         matches `[agents] allow` in agents.toml — entries are exact\n\
          strings or prefix globs (`\"cargo *\"` allows any cargo command,\n\
          `\"*\"` allows everything). Matching checks the prompt title and\n\
          option labels.\n\
          \n\
          Backend: ZeroClaw ACP (`zeroclaw acp`) when available, else the\n\
-         `cli-agents.toml` `[agents] cmd` template (default\n\
+         `agents.toml` `[agents] cmd` template (default\n\
          `zeroclaw agent -a {{alias}} -m {{msg}}`)."
     );
 }
@@ -393,8 +393,8 @@ fn no_args(args: &[String]) -> Result<(), String> {
 fn one_arg<'a>(args: &'a [String], usage: &str) -> Result<&'a str, String> {
     match args {
         [name] => Ok(name.as_str()),
-        [] => Err(format!("missing argument — usage: cli-agents {usage}")),
-        _ => Err(format!("too many arguments — usage: cli-agents {usage}")),
+        [] => Err(format!("missing argument — usage: agents {usage}")),
+        _ => Err(format!("too many arguments — usage: agents {usage}")),
     }
 }
 
