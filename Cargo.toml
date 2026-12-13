@@ -22,9 +22,12 @@ path = "src/main.rs"
 [dependencies]
 ratatui = "0.30.2"
 crossterm = "0.29.0"
-ratatui-ui = { path = "../packages/packages/rs-lib-ratatui-ui" }
+ratatui-ui = { path = "../../packages/rs-lib-ratatui-ui" }
 thiserror = "2.0.18"
 chrono = { version = "0.4.45", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.150"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
+
+# Standalone crate — opt out of the platform root (empty virtual) workspace.
+[workspace]
