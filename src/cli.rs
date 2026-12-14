@@ -332,6 +332,10 @@ pub fn dispatch(args: Vec<String>) -> Result<Outcome, String> {
             cmd_stats(&uc, &a)?;
             Ok(Outcome::Done)
         }
+        "mcp" => {
+            agents::mcp::serve()?;
+            Ok(Outcome::Done)
+        }
         other => Err(format!(
             "unknown command '{other}' — try `agents help`"
         )),

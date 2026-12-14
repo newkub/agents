@@ -26,11 +26,11 @@ in SQLite. See `README.md` for the full surface.
 ## Rules
 
 - Keep the clean-architecture layering; `domain/` stays pure.
-- Known gap (deps audit, `.agents/reports/deps-audit.md`):
-  `ratatui-ui = { path = "../packages/packages/rs-lib-ratatui-ui" }`
-  resolves to a path that does not exist — the crate cannot build
-  until the rs-lib sources land or the dep is removed.
+- Path deps resolve to `../../packages/rs-lib-*` inside the platform
+  checkout — a standalone clone cannot build. `src/mcp/` is the MCP
+  stdio server (`agents mcp`, JSON-RPC 2.0 over stdio; session
+  list/stats/create only — streaming `send` is not exposed).
 
 ## Expected Outcome
 
-- `cargo test` green once the broken path dep above is resolved.
+- `cargo test` green inside the platform checkout.
